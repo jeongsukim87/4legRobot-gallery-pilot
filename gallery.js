@@ -1,0 +1,840 @@
+(function () {
+  'use strict';
+  const norm = s => { s = String(s || ''); return s.normalize ? s.normalize('NFKC') : s; };
+  const DASH = /[\u2010-\u2015\u2212]/g;
+  const PHONE = /(?:^|[^\d.]|(?:^|[^\d])\.)(?:\(?[+]?82\)?[\s.-]*(?:\(?0\)?[\s.-]*|\(0)?|\(?0)(?:1[016789]|2|[3-6][1-5]|70|50\d?)\)?[\s.-]*\d{3,4}[\s.-]*\d{4}(?!\d|\.\d)/;
+  const RRN = /(?:^|[^\d])\d{6}[\s.-]*[1-8]\d{6}(?!\d)/;
+  const EMAIL = /[\w.+-]+\s*@\s*[\w-]+(?:\s*\.\s*[\w-]+)*\s*\.\s*[A-Za-z]{2,}/;
+  const SCHOOL = /[가-힣A-Za-z○〇]+(?:초등|중|고등)학교|\d+\s*학년\s*\d+\s*반|\d+\s*[-/]\s*\d+\s*반|(?:^|[^가-힣])(?!(?:그리고|아니고|그렇고|어떻고|이렇고|저렇고|[가-힣]+(?:하|했|였|았|었|겠|있|없|같|않|되|돼|려|누르|만들|움직이|보내|지우|바꾸|기다리|고치|멈추)고|[가-힣]*(?:수업|연수|작업|실행|로딩|준비|진행|사용|확인|연결|작동|개발|제작|조립|코딩|저장|테스트|[가-힣]?는)중)(?:$|[\s,.!?\)]))[가-힣]{2,}[초중](?=$|[\s,.!?\)])/;
+  function hasPriv(s) { const t = norm(s).replace(DASH, '-'), p = t.replace(/\//g, '-'); return PHONE.test(p) || RRN.test(p) || EMAIL.test(t); }
+  function hasSchool(s) { return SCHOOL.test(norm(s).replace(DASH, '-')); }
+  function containsPrivateText(value) { return hasPriv(value) || hasSchool(value); }
+  const WORLD_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vQ6C7HcLRfK1vi_11IUKEJywVTHTf4SQTjiNJGZhLZgkd0LzsXyuHNd0Px-jOnATLR9rQIEdgl-im5y/pub?gid=2121750750&single=true&output=csv';
+  const page = new URL(location.href);
+  const css = document.createElement('style');
+  css.textContent = `
+    body:not([data-mode="code"]) #galSend {display:none}
+    #galDialog {box-sizing:border-box;width:min(360px,92vw);border:1px solid #abb9cd;
+      border-radius:14px;padding:18px;color:#172a40;background:white}
+    #galDialog::backdrop {background:#15223788}
+    #galDialog form {display:grid;gap:12px}
+    #galDialog h2 {font-size:17px;margin:0;padding-right:28px}
+    #galDialog input[type=text],#galDialog select {box-sizing:border-box;width:100%;padding:6px}
+    #galDialog small {line-height:1.5}
+    #galCross {position:absolute;right:10px;top:10px}
+    #galError {color:#a01521}
+    #galError:empty {display:none}
+    body.gpreview #main {position:fixed!important;inset:0!important;width:100%!important;height:100%!important}
+    body.gpreview :is(#side,#split,#modeTabs,#coach,#pouchBox,#bFeedback,#fbBack),
+    body.gpreview #main > :not(#cv),body.gpreview > :not(#app,#galReplay,script,style) {display:none!important}
+    #galReplay {position:fixed;top:8px;left:8px;z-index:1000;background:white;color:#172a40;
+      border-radius:8px;padding:5px 8px}
+    #galReplay button {margin-left:8px}
+    #galPanel {font-size:15px;overflow-wrap:anywhere;min-width:0}
+    #galPanel :is(button,select,summary) {font-size:14px;min-height:44px;cursor:pointer}
+    #galPanel summary {line-height:44px}
+    #galPanel .galRow {display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}
+    #galPanel [aria-pressed=true] {outline:2px solid #64aaff;outline-offset:-2px}
+    #galWin {position:absolute;z-index:30;left:2%;top:2%;width:96%;height:96%;max-width:100%;max-height:100%;
+      box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;resize:both;background:#151e30;
+      color:#eef3ff;border:1px solid #526387;border-radius:12px;box-shadow:0 8px 26px #0009}
+    #galWin[hidden],#galWin.fold #galBody {display:none}
+    #galWin.fold {left:auto!important;top:auto!important;bottom:10px;right:10px;width:auto!important;height:auto!important;resize:none}
+    #galBar,#galWin .galRow {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    #galBar {padding:6px 10px;background:#293853;cursor:grab;touch-action:none;user-select:none}
+    #galBar strong {margin-right:auto}
+    #galBack,#galWin.fold #galBar strong,#galWin.fold #galFold {display:none}
+    #galWin.fold #galBack {display:block}
+    #galBody {padding:10px;overflow:auto;min-height:0}
+    #galBody .galRow,#galSent {margin-bottom:8px}
+    #galWin [aria-pressed=true] {outline:2px solid #74baff}
+    #galList {display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+    .galCard {position:relative;display:grid;align-content:start;gap:4px;min-width:0;overflow-wrap:anywhere;
+      padding:7px;border-radius:9px;background:#26334b;cursor:pointer}
+    .galArt {aspect-ratio:4/3;background:#414a59;display:grid;place-items:center;border-radius:6px;overflow:hidden}
+    .galArt canvas {width:100%;height:100%}
+    .galActions {display:none;position:absolute;inset:7px 7px auto;flex-wrap:wrap;gap:3px;padding:4px;background:#152034eb}
+    .galCard:focus-within .galActions,.galCard.touch .galActions {display:flex}
+    @media(hover:hover){.galCard:hover .galActions {display:flex}}
+    @media(max-width:699px){#galWin:not(.fold){position:fixed;inset:0!important;width:100%!important;height:100%!important;resize:none}
+      #galList{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  `;
+  document.head.append(css);
+
+  const hasColor = code => /\bstrip\.showColor\s*\(/.test(code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,''));
+  let addedBar = false;
+  function restoreBar() {
+    const b = document.getElementById('bNeo');
+    if (addedBar && b.classList.contains('on')) b.click();
+    addedBar = false;
+  }
+  function showBar(code) {
+    const b = document.getElementById('bNeo');
+    if (!hasColor(code)) restoreBar();
+    else if (!b.classList.contains('on')) {
+      b.click();
+      addedBar = b.classList.contains('on');
+    }
+  }
+  function playPreview() {
+    document.body.classList.add('gpreview');
+    const label = document.createElement('div');
+    label.id = 'galReplay';
+    label.hidden = true;
+    label.innerHTML = '<span></span><button type="button">다시 보기</button>';
+    document.body.append(label);
+    let ready = false;
+    let last;
+    function run() {
+      // 미리 보는 동안에는 안내 화면처럼 내 코드를 저장하지 않아요.
+      window.__tourDemo = true;
+      const input = document.getElementById('pText');
+      showBar(last.code);
+      input.value = last.code;
+      input.dispatchEvent(new Event('input', {bubbles:true}));
+      document.getElementById('pRun2').click();
+      label.firstElementChild.textContent = '▶ ' + last.name;
+      label.hidden = false;
+    }
+    label.querySelector('button').onclick = run;
+    function allowedPreviewOrigin(origin) {
+      if (!origin || origin === 'null') return false;
+      if (origin === location.origin || origin === 'https://script.google.com') return true;
+      try {
+        const u = new URL(origin);
+        return u.protocol === 'https:' && !u.port && u.hostname.endsWith('.googleusercontent.com');
+      } catch (_) { return false; }
+    }
+    window.addEventListener('message', event => {
+      const item = event.data;
+      if (!allowedPreviewOrigin(event.origin) || event.source !== parent || item?.type !== 'gallery-preview' ||
+          typeof item.code !== 'string' || typeof item.name !== 'string') return;
+      last = item;
+      if (ready) run();
+    });
+    window.addEventListener('load', () => setTimeout(() => {
+      document.querySelector('#coach .cSkip')?.click();
+      document.querySelector('#modeTabs button[data-m="code"]')?.click();
+      window.dispatchEvent(new Event('resize'));
+      ready = true;
+      if (last) run();
+      parent.postMessage({type:'gallery-ready'}, '*');
+    }, 1500), {once:true});
+  }
+
+  const isGalUrl = u => {
+    if (typeof u !== 'string') return false;
+    try {
+      const p = new URL(u);
+      const webAppPath = /^\/(?:macros\/s\/|a\/macros\/[a-z0-9.-]+\/s\/)[\w-]+\/exec$/i;
+      return p.origin === 'https://script.google.com' && webAppPath.test(p.pathname)
+        && !p.username && !p.password && !p.search && !p.hash;
+    } catch (_) { return false; }
+  };
+  const url = page.searchParams.get('gal');
+  const ban = page.searchParams.get('ban')?.trim();
+  const linkState = new URLSearchParams(page.hash.slice(1));
+  const linkKey = linkState.get('gkey');
+  const bridgeChannel = linkState.get('gbridge') || window.history.state?.robotGalleryChannel;
+  const validKey = key => typeof key === 'string' && /^[a-f0-9]{64}$/.test(key);
+  let room;
+  let cid = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
+  try {
+    room = JSON.parse(localStorage.getItem('robot_gallery'));
+  } catch (_) {}
+  if (url !== null && page.searchParams.has('ban')) {
+    if (isGalUrl(url) && ban && validKey(linkKey)) {
+      const hasRoom = !!(isGalUrl(room?.url) && room.ban);
+      const diff = hasRoom && (room.url !== url || room.ban !== ban);
+      if (!diff || confirm('지금 «' + room.ban + '» 반 갤러리에 연결돼 있어요. «' + ban + '» 반 갤러리로 바꿀까요?')) {
+        room = {url, ban, key:linkKey, localOnly:linkState.get('gscope') === 'local'};
+        try { localStorage.setItem('robot_gallery', JSON.stringify(room)); } catch (_) {}
+        toast('🖼 ' + ban + ' 반 갤러리에 연결했어요');
+      }
+    } else toast('선생님에게 최신 반 갤러리 링크를 받아 다시 열어 주세요');
+    page.searchParams.delete('gal');
+    page.searchParams.delete('ban');
+    if (linkState.has('gkey') || linkState.has('gscope') || linkState.has('gbridge')) {
+      for (const key of ['gkey','gscope','gbridge']) linkState.delete(key);
+      page.hash = linkState.toString();
+    }
+    window.history.replaceState({...window.history.state, ...(bridgeChannel ? {robotGalleryChannel:bridgeChannel} : {})}, '', page.href);
+  }
+  try {
+    const saved = localStorage.getItem('robot_gallery_cid');
+    if (saved) cid = saved;
+    else localStorage.setItem('robot_gallery_cid', cid);
+  } catch (_) {}
+  if (page.searchParams.get('gpreview') === '1') {
+    playPreview();
+    return;
+  }
+
+  const connected = !!(isGalUrl(room?.url) && room.ban && validKey(room.key));
+  let bridgeOrigin = '';
+  try {
+    const parentPage = new URL(document.referrer);
+    if (bridgeChannel && room?.localOnly && parent !== window && parentPage.protocol === 'https:'
+      && (parentPage.hostname === 'script.google.com' || /^[a-z0-9-]+-script\.googleusercontent\.com$/.test(parentPage.hostname))) bridgeOrigin = parentPage.origin;
+  } catch (_) {}
+  const bridgeRequests = new Map();
+  let bridgeId = 0;
+  if (bridgeOrigin) addEventListener('message',event => {
+    const d = event.data;
+    if (event.source !== parent || event.origin !== bridgeOrigin || d?.type !== 'robot-school-gallery-reply' || d.channel !== bridgeChannel) return;
+    bridgeRequests.get(d.id)?.(d.result);
+  });
+  function callSchool(payload) {
+    if (!bridgeOrigin) throw Object.assign(new Error(),{galleryMessage:'학교 계정으로 로그인한 뒤 선생님이 준 학교 갤러리 링크를 다시 열어 주세요.'});
+    return new Promise((resolve,reject) => {
+      const id = ++bridgeId;
+      const timer = setTimeout(() => { bridgeRequests.delete(id); reject(new Error('timeout')); },15000);
+      bridgeRequests.set(id,result => { clearTimeout(timer); bridgeRequests.delete(id); resolve(result); });
+      parent.postMessage({type:'robot-school-gallery',channel:bridgeChannel,id,payload},bridgeOrigin);
+    });
+  }
+  const template = document.getElementById('galleryTab');
+  template.replaceWith(template.content);
+  const panel = document.createElement('section');
+  panel.id = 'galPanel';
+  panel.dataset.mode = 'gallery';
+  panel.innerHTML = '<button>🖼 갤러리 창 열기</button><p>친구의 작품을 눌러 크게 봐요.</p>';
+  const win = document.createElement('section');
+  win.id = 'galWin';
+  win.hidden = true;
+  win.setAttribute('aria-label','갤러리');
+  win.innerHTML = `<header id="galBar"><strong>🖼 갤러리</strong><button id="galBack">🖼 갤러리로 돌아가기</button>
+    <button id="galFold" aria-label="접기">▁</button><button id="galExit" aria-label="닫기">✕</button></header>
+    <div id="galBody"><div class="galRow"><button id="galClass">🧑‍🤝‍🧑 우리 반</button><button id="galSchool">🏫 우리 학교</button><button id="galWorld">🌏 모두의 갤러리</button><button id="galDict">📚 동작 사전</button></div>
+    <p id="galHint">선생님이 준 우리 반 링크로 한 번 열면 우리 반과 우리 학교 작품도 보여요</p>
+    <div class="galRow"><label hidden>곡 고르기 <select id="galSong"><option value="">전체 곡</option></select></label><label>갈래 <select id="galCat"><option>전체</option><option>걷기</option><option>춤</option><option>인사</option><option>묘기</option><option>기타</option></select></label>
+    <label>정렬 <select id="galSort"><option>새 작품순</option><option>많이 담은 순</option></select></label><button id="galRefresh">🔄 새로고침</button></div>
+    <details id="galSent"><summary>📤 내가 보낸 작품</summary><div id="galStates" role="status"></div></details>
+    <div id="galStatus" role="status"></div><div id="galList"></div></div>`;
+  document.getElementById('main').append(win);
+  document.getElementById('modeTabs').after(panel);
+  const classTab = document.getElementById('galClass');
+  const schoolTab = document.getElementById('galSchool');
+  const worldTab = document.getElementById('galWorld');
+  const dictTab = document.getElementById('galDict');
+  const song = document.getElementById('galSong');
+  for (const group of window.MOTION_DICT || []) {
+    song.add(new Option(group.no + '. ' + group.title, String(group.no)));
+  }
+  const category = document.getElementById('galCat');
+  const sort = document.getElementById('galSort');
+  const refresh = document.getElementById('galRefresh');
+  const list = document.getElementById('galList');
+  const status = document.getElementById('galStatus');
+  const sent = document.getElementById('galSent');
+  sent.hidden = !connected;
+  document.getElementById('galHint').hidden = connected;
+  function connectionHelp(error, school = true) {
+    if (error?.galleryMessage) return error.galleryMessage;
+    if (navigator.onLine === false) return '갤러리는 인터넷 연결이 필요해요. 연결한 뒤 다시 눌러 보세요.';
+    if (school) return room?.localOnly
+      ? '학교 계정으로 로그인했는지 확인하고 선생님이 준 반 링크를 다시 열어 보세요.'
+      : '갤러리에 연결하지 못했어요. 인터넷을 확인하고 선생님이 준 최신 반 링크를 다시 열어 보세요.';
+    return '모두의 갤러리에 연결하지 못했어요. 인터넷을 확인하고 다시 눌러 보세요.';
+  }
+  async function timedFetch(input, init, read, ms = 15000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+      const response = await fetch(input, { ...init, signal: ctrl.signal });
+      return read ? await read(response) : response;
+    } catch (err) {
+      if (ctrl.signal.aborted) {
+        const e = new Error('timeout');
+        e.name = 'AbortError';
+        e.timeout = true;
+        throw e;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const cache = new Map();
+  let source = connected ? 'class' : 'world';
+  let artworks = [], request = 0;
+
+  function csvItems(csv) {
+    const rows = [];
+    let row = [], field = '', quoted = false;
+    for (let i = 0; i < csv.length; i++) {
+      const ch = csv[i];
+      if (ch === '"') {
+        if (quoted && csv[i + 1] === '"') { field += '"'; i++; }
+        else quoted = !quoted;
+      } else if (!quoted && ch === ',') {
+        row.push(field); field = '';
+      } else if (!quoted && (ch === '\n' || ch === '\r')) {
+        if (ch === '\r' && csv[i + 1] === '\n') i++;
+        rows.push([...row, field]); row = []; field = '';
+      } else field += ch;
+    }
+    if (quoted) throw new Error();
+    rows.push([...row, field]);
+    return rows.slice(1).map(([name, cat, nick, code, t]) => ({name, cat, nick, code, t}));
+  }
+
+  async function roomItems(act, ids, scope) {
+    const address = new URL(room.url);
+    address.searchParams.set('act', act);
+    address.searchParams.set('ban', room.ban);
+    address.searchParams.set('key', room.key);
+    if (scope) address.searchParams.set('scope', scope);
+    if (ids) address.searchParams.set('ids', ids.join(','));
+    const result = room.localOnly ? await callSchool({act,ids:ids?.join(','),scope}) : await timedFetch(address, undefined, async response => {
+      if (!response.ok) throw new Error();
+      return response.json();
+    });
+    if (!result.ok || !Array.isArray(result.items)) throw Object.assign(new Error(),{galleryMessage:result.msg});
+    return result.items;
+  }
+
+  // 갤러리 작품을 크게 보는 동안에는 «▶ 처음부터 실행» 이 입력창 코드가 아니라 그 작품을 다시 보여 준다
+  let watching = null;
+  document.getElementById('pRun')?.addEventListener('click', e => {
+    if (!watching || !win.classList.contains('fold') || document.body.dataset.mode !== 'gallery') return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    document.getElementById('pStop')?.click();
+    setTimeout(() => { if (watching) preview(watching); }, 50);
+  }, true);
+  function preview(item) {
+    if (!ensureRobot()) return;
+    ensureFlat();
+    window.EXPREVIEW = true;
+    showBar(item.code);
+    runMotion(item.code, Number(document.getElementById('pDelay').value) || 25);
+  }
+
+  function bag(item) {
+    window.pouchAdd(item.name, source === 'dict' ? window.firstExampleHint?.(item.code) ?? item.code : item.code);
+    if (source === 'dict' || source === 'world' || !item.id) return;
+    const key = room.ban + '|' + item.id;
+    async function sendOnce() {
+      // 오늘 담은 작품만 기억한다(하루가 지나면 지워서 쌓이지 않게)
+      const today = new Date().toDateString();
+      try {
+        let done = JSON.parse(localStorage.getItem('robot_gallery_bag') || '{}');
+        if (done.day !== today) done = {day:today, ids:[]};
+        if (done.ids.includes(key)) return;
+        done.ids.push(key);
+        localStorage.setItem('robot_gallery_bag', JSON.stringify(done));
+      } catch (_) { return; }
+      const payload = {act:'bag',id:item.id,cid};
+      try {
+        if (room.localOnly) await callSchool(payload);
+        else await timedFetch(room.url, {method:'POST', headers:{'Content-Type':'text/plain'},
+          body:JSON.stringify({...payload,ban:room.ban,key:room.key})});
+      } catch (_) {}
+    }
+    if (navigator.locks) navigator.locks.request(key, sendOnce);
+    else sendOnce();
+  }
+
+  function stopGalleryPreview() {
+    if (!watching) return;
+    watching = null;
+    document.getElementById('pStop')?.click();
+  }
+
+  function edit(item) {
+    stopGalleryPreview();
+    setMode('code', true);
+    const input = document.getElementById('pText');
+    exUndoShow(input.value);
+    input.value = source === 'dict' ? window.firstExampleHint?.(item.code) ?? item.code : item.code;
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+    input.focus();
+    toast('가져왔어요. ↶ 되돌리기를 누르면 원래 코드로 돌아가요');
+  }
+
+  const MAX_BAKED = 60;
+  const BAKE_BATCH = 4;
+  const baked = new Map();
+  const cards = new Map();
+  const onscreen = new Set();
+  let frame = 0;
+  let bakeJob = null;
+  let bakeTimer = 0;
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting && cards.has(entry.target)) onscreen.add(entry.target);
+      else onscreen.delete(entry.target);
+    }
+    schedule();
+  }, {root:win.querySelector('#galBody')});
+
+  function getBaked(key) {
+    if (!baked.has(key)) return undefined;
+    const pics = baked.get(key);
+    baked.delete(key);
+    baked.set(key, pics);
+    return pics;
+  }
+  function setBaked(key, pictures) {
+    if (baked.has(key)) baked.delete(key);
+    baked.set(key, pictures);
+    while (baked.size > MAX_BAKED) {
+      const oldest = baked.keys().next().value;
+      const oldPics = baked.get(oldest);
+      baked.delete(oldest);
+      if (Array.isArray(oldPics)) {
+        for (const c of oldPics) { c.width = 0; c.height = 0; }
+      }
+    }
+  }
+  function cancelBake() {
+    bakeJob = null;
+    if (bakeTimer) { clearTimeout(bakeTimer); bakeTimer = 0; }
+  }
+
+  function startBake(card, key, code) {
+    const steps = parseMotion(code, Number(document.getElementById('pDelay').value) || 25)
+      .filter(s => ['work','home','pause','led'].includes(s.t));
+    const count = Math.min(40, steps.length + 1);
+    const shots = new Set(Array.from({length:count}, (_,i) => Math.round(i * steps.length / Math.max(1, count - 1))));
+    return {
+      card, key, steps, shots,
+      i: 0,
+      angles: Array(12).fill(0),
+      color: hasColor(code) ? 'black' : null,
+      pictures: [],
+      camTarget: null,
+      camPos: null,
+      done: false
+    };
+  }
+
+  function stepBake(job, batch = BAKE_BATCH) {
+    if (!ensureRobot()) { job.done = true; return; }
+    ensureFlat();
+    const size = renderer.getSize(new THREE.Vector2());
+    const pos = camera.position.clone(), rotation = camera.quaternion.clone();
+    const aspect = camera.aspect, target = orbit.target.clone(), saved = curD.slice();
+    const parts = items.map(it => [it.obj,it.obj.position.clone(),it.obj.quaternion.clone()]);
+    const overlays = typeof PH === 'undefined' ? [] : [PH.ov, PH.sg].filter(Boolean).map(obj => [obj, obj.visible]);
+    try {
+      for (const [obj] of overlays) obj.visible = false;
+      renderer.setSize(240,180,false);
+      camera.aspect = 4/3;
+      camera.updateProjectionMatrix();
+      if (job.camTarget && job.camPos) {
+        orbit.target.copy(job.camTarget);
+        camera.position.copy(job.camPos);
+        camera.lookAt(orbit.target);
+      }
+      let drawn = 0;
+      while (job.i <= job.steps.length && drawn < batch) {
+        const i = job.i++;
+        const step = job.steps[i-1];
+        if (step?.t === 'work') job.angles = job.angles.map((v,j) => v + step.d[j]);
+        if (step?.t === 'led') job.color = 'rgb(' + step.c.join(',') + ')';
+        if (step?.t === 'home') job.angles.fill(0);
+        if (!job.shots.has(i)) continue;
+        applyD(job.angles);
+        if (i === 0) {
+          const bounds = new THREE.Box3();
+          for (const it of items) bounds.union(meshBox(it.obj));
+          bounds.getCenter(orbit.target);
+          const distance = Math.max(100,bounds.getSize(new THREE.Vector3()).length()*1.2);
+          camera.position.set(1,-1,0.8).normalize().multiplyScalar(distance).add(orbit.target);
+          camera.lookAt(orbit.target);
+          job.camTarget = orbit.target.clone();
+          job.camPos = camera.position.clone();
+        }
+        renderer.render(scene,camera);
+        const picture = document.createElement('canvas');
+        picture.width = 240; picture.height = 180;
+        const ctx = picture.getContext('2d');
+        ctx.drawImage(renderer.domElement,0,0,240,180);
+        if (job.color) {
+          ctx.fillStyle = 'white'; ctx.fillRect(8,161,54,11);
+          ctx.fillStyle = job.color; ctx.fillRect(9,162,52,9);
+        }
+        job.pictures.push(picture);
+        drawn++;
+      }
+      if (job.i > job.steps.length) job.done = true;
+    } finally {
+      curD = saved;
+      for (const [obj, visible] of overlays) obj.visible = visible;
+      for (const [obj,p,q] of parts) {
+        obj.position.copy(p); obj.quaternion.copy(q); obj.updateMatrixWorld(true);
+      }
+      if (wState.servo || wState.bat) updateWires();
+      orbit.target.copy(target); camera.position.copy(pos); camera.quaternion.copy(rotation);
+      camera.aspect = aspect; camera.updateProjectionMatrix();
+      renderer.setSize(size.x,size.y,false);
+      renderer.render(scene,camera);
+    }
+  }
+
+  function pickVisibleBake() {
+    let bestCard = null, bestView = null, bestTop = Infinity;
+    for (const card of onscreen) {
+      const view = cards.get(card);
+      if (!view || baked.has(view.key)) continue;
+      const top = card.getBoundingClientRect().top;
+      if (top < bestTop) { bestTop = top; bestCard = card; bestView = view; }
+    }
+    return bestCard ? [bestCard, bestView] : null;
+  }
+
+  function schedule() {
+    if (!frame && onscreen.size && !document.hidden && !win.hidden && !win.classList.contains('fold'))
+      frame = requestAnimationFrame(tick);
+  }
+  function tick(now) {
+    frame = 0;
+    if (document.hidden || win.hidden || win.classList.contains('fold')) return;
+    const busy = (RUNINFO?.tok === motionTok && !RUNINFO.done) || PH.run ||
+      window.MUSKIN?.tok === motionTok || window.RobotUI?.active?.();
+    if (!busy && !bakeTimer) {
+      if (bakeJob && (!onscreen.has(bakeJob.card) || baked.has(bakeJob.key))) bakeJob = null;
+      if (!bakeJob) {
+        const picked = pickVisibleBake();
+        if (picked) {
+          const [card, view] = picked;
+          try { bakeJob = startBake(card, view.key, view.item.code); }
+          catch (error) { console.error(error); setBaked(view.key, []); }
+        }
+      }
+      if (bakeJob) {
+        try {
+          stepBake(bakeJob, BAKE_BATCH);
+          if (bakeJob.done) { setBaked(bakeJob.key, bakeJob.pictures); bakeJob = null; }
+        } catch (error) {
+          console.error(error);
+          setBaked(bakeJob.key, []);
+          bakeJob = null;
+        }
+        bakeTimer = setTimeout(() => { bakeTimer = 0; schedule(); }, 0);
+      }
+    }
+    for (const card of onscreen) {
+      const view = cards.get(card);
+      if (!view) continue;
+      const pictures = getBaked(view.key);
+      if (!pictures) { view.last = -2; continue; }
+      if (!pictures.length) {
+        if (view.last !== -1) view.art.textContent = '그림을 만들지 못했어요';
+        view.last = -1;
+        continue;
+      }
+      const index = Math.floor(now/125) % pictures.length;
+      if (index === view.last) continue;
+      view.last = index;
+      if (!view.canvas) {
+        view.canvas = document.createElement('canvas');
+        view.canvas.width = 240; view.canvas.height = 180;
+        view.art.replaceChildren(view.canvas);
+      }
+      view.canvas.getContext('2d').drawImage(pictures[index],0,0);
+    }
+    schedule();
+  }
+  document.addEventListener('visibilitychange',schedule);
+
+  function draw() {
+    cancelBake();
+    observer.disconnect(); cards.clear(); onscreen.clear();
+    list.replaceChildren();
+    const visible = source === 'dict' ? artworks : artworks.filter(item => category.value === '전체' || item.cat === category.value);
+    if (source !== 'dict') visible.sort((a, b) => (source !== 'world' && sort.selectedIndex === 1 ? b.bags - a.bags : 0)
+      || (new Date(b.t).getTime() || 0) - (new Date(a.t).getTime() || 0));
+    if (artworks.length) status.textContent = visible.length ? '' : '이 갈래에는 아직 작품이 없어요';
+    for (const item of visible) {
+      const card = document.createElement('article');
+      card.className = 'galCard'; card.tabIndex = 0;
+      const art = document.createElement('div');
+      art.className = 'galArt'; art.textContent = '🤖 준비 중…';
+      const title = document.createElement('strong');
+      title.textContent = item.name;
+      if (hasColor(item.code)) {
+        const badge = document.createElement('span');
+        badge.textContent = ' 💡'; badge.title = '네오픽셀 색이 들어 있어요';
+        title.append(badge);
+      }
+      const info = document.createElement('span');
+      info.textContent = source === 'dict' ? item.songTitle : [item.nick,source === 'school' ? item.ban : '',item.cat,source !== 'world' ? '👝 ' + (Number(item.bags)||0) : ''].filter(Boolean).join(' · ');
+      const actions = document.createElement('div');
+      actions.className = 'galActions';
+      const watch = () => { watching = item; fold(true); preview(item); };
+      for (const [label,act] of [['▶ 크게 보기',watch],['👝 담기',bag],['✏️ 가져오기',edit]]) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.onclick = event => { event.stopPropagation(); act(item); };
+        actions.append(b);
+      }
+      let touch = false;
+      card.onpointerdown = e => { touch = e.pointerType === 'touch'; };
+      card.onclick = () => {
+        if (touch && !card.classList.contains('touch')) {
+          list.querySelector('.touch')?.classList.remove('touch');
+          card.classList.add('touch');
+        } else watch();
+      };
+      card.onkeydown = e => { if (e.target === card && e.key === 'Enter') watch(); };
+      card.append(art,title,info,actions); list.append(card);
+      let hash = 2166136261;
+      for (const ch of item.code) hash = Math.imul(hash ^ ch.codePointAt(0),16777619);
+      const key = source === 'dict' ? 'dict:' + item.id : source !== 'world' ? 'class:' + item.id : 'world:' + item.name + ':' + hash;
+      cards.set(card,{item,key,art}); observer.observe(card);
+    }
+  }
+
+  async function load(force = false) {
+    const turn = ++request, key = source;
+    classTab.setAttribute('aria-pressed', String(key === 'class'));
+    schoolTab.setAttribute('aria-pressed', String(key === 'school'));
+    worldTab.setAttribute('aria-pressed', String(key === 'world'));
+    const dictionary = key === 'dict';
+    dictTab.setAttribute('aria-pressed', String(dictionary));
+    song.parentElement.hidden = !dictionary;
+    sort.parentElement.hidden = dictionary || key === 'world';
+    category.parentElement.hidden = refresh.hidden = dictionary;
+    sent.hidden = dictionary || !connected;
+    document.getElementById('galHint').hidden = dictionary || connected;
+    if (dictionary) {
+      artworks = (window.MOTION_DICT || [])
+        .filter(group => !song.value || String(group.no) === song.value)
+        .flatMap(group => group.items.map(item => ({
+          id:item.id, name:item.name || item.id, code:item.code,
+          songTitle:group.no + '. ' + group.title + (item.name ? ' · ' + item.id : '')
+        })));
+      status.textContent = window.MOTION_DICT ? '' : '동작 사전을 불러오지 못했어요';
+      draw();
+      return;
+    }
+    artworks = []; draw();
+    refresh.disabled = false;
+    if (key === 'world' && !WORLD_CSV) { status.textContent = '모두의 갤러리는 준비 중이에요'; return; }
+    if (key !== 'world' && !connected) { status.textContent = '선생님이 준 최신 우리 반 링크(또는 QR)를 열어 주세요.'; return; }
+    status.textContent = '작품을 불러오는 중이에요';
+    refresh.disabled = true;
+    try {
+      let entry = cache.get(key);
+      if (force || !entry || Date.now() - entry.t >= 60000) {
+        let rows;
+        if (key !== 'world') rows = await roomItems('list', null, key === 'school' ? 'school' : '');
+        else {
+          const text = await timedFetch(WORLD_CSV, undefined, async response => {
+            if (!response.ok) throw new Error();
+            return response.text();
+          });
+          rows = csvItems(text);
+        }
+        if (turn !== request) return;
+        entry = {t:Date.now(), rows:rows.filter(row => typeof row?.code === 'string' && row.code.trim())};
+        cache.set(key, entry);
+      }
+      artworks = entry.rows;
+      status.textContent = artworks.length ? '' : '아직 작품이 없어요';
+      draw();
+    } catch (err) { if (turn === request) status.textContent = connectionHelp(err,key !== 'world'); }
+    finally { if (turn === request) refresh.disabled = false; }
+  }
+  classTab.onclick = schoolTab.onclick = worldTab.onclick = event => {
+    const next = event.currentTarget === classTab ? 'class' : event.currentTarget === schoolTab ? 'school' : 'world';
+    if (next !== source) { source = next; load(); }
+  };
+  dictTab.onclick = () => { source = 'dict'; load(); };
+  song.onchange = () => load();
+  window.openMotionDict = () => {
+    source = 'dict';
+    setMode('gallery', true);
+    if (opened) load();
+    show();
+  };
+  refresh.onclick = () => load(true);
+  category.onchange = sort.onchange = draw;
+  let opened = false;
+  const bar = win.querySelector('#galBar');
+  const body = win.querySelector('#galBody');
+  const mobile = matchMedia('(max-width:699px)');
+  let scroll = 0, drag = null;
+  function fold(small) {
+    if (!small) { stopGalleryPreview(); restoreBar(); }
+    if (small) scroll = body.scrollTop;
+    win.classList.toggle('fold',small);
+    if (!small) { body.scrollTop = scroll; schedule(); }
+  }
+  function show() {
+    win.hidden = false;
+    if (win.classList.contains('fold')) fold(false);
+    fit();
+    if (!opened) { opened = true; load(); }
+    schedule();
+  }
+  function place(x,y) {
+    const main = win.parentElement;
+    win.style.left = Math.max(0,Math.min(x,main.clientWidth-win.offsetWidth)) + 'px';
+    win.style.top = Math.max(0,Math.min(y,main.clientHeight-win.offsetHeight)) + 'px';
+  }
+  function fit() {
+    if (!win.hidden && !mobile.matches && !win.classList.contains('fold') && win.style.left)
+      place(parseFloat(win.style.left),parseFloat(win.style.top));
+  }
+  function remember() {
+    if (mobile.matches || win.hidden || win.classList.contains('fold')) return;
+    try { localStorage.setItem('robot_gallery_win',JSON.stringify({
+      x:win.offsetLeft,y:win.offsetTop,w:win.style.width,h:win.style.height
+    })); } catch (_) {}
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem('robot_gallery_win'));
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+      Object.assign(win.style,{left:saved.x+'px',top:saved.y+'px',width:saved.w,height:saved.h});
+    }
+  } catch (_) {}
+  bar.onpointerdown = e => {
+    if (e.target.closest('button') || mobile.matches || win.classList.contains('fold')) return;
+    drag = [e.clientX-win.offsetLeft,e.clientY-win.offsetTop];
+    bar.setPointerCapture(e.pointerId);
+  };
+  bar.onpointermove = e => { if (drag) place(e.clientX-drag[0],e.clientY-drag[1]); };
+  bar.onlostpointercapture = () => { drag = null; remember(); };
+  new ResizeObserver(() => { fit(); if (win.style.width) remember(); }).observe(win);
+  new ResizeObserver(fit).observe(win.parentElement);
+  win.querySelector('#galFold').onclick = () => fold(true);
+  win.querySelector('#galBack').onclick = () => fold(false);      // 크게 보던 실행을 멈춰야 남은 카드를 이어서 굽는다
+  win.querySelector('#galExit').onclick = () => { stopGalleryPreview(); restoreBar(); win.hidden = true; };
+  panel.querySelector('button').onclick = show;
+  function onMode() {
+    if (document.body.dataset.mode === 'gallery') show();
+    else { stopGalleryPreview(); restoreBar(); win.hidden = true; }
+  }
+  setMode(document.body.dataset.mode, false);
+  new MutationObserver(onMode).observe(document.body, {attributes:true, attributeFilter:['data-mode']});
+  onMode();
+
+  const currentTeam = () => Number.parseInt(window.TeamNo?.get(), 10) || 0;
+  const historyKey = team => JSON.stringify([room.url, room.ban, team]);
+  function submissionHistory() {
+    const saved = JSON.parse(localStorage.getItem('robot_gallery_sent') || '{}');
+    if (!Array.isArray(saved)) return saved || {};
+    const groups = {};
+    for (const item of saved) {
+      if (!item?.id) continue;
+      const key = JSON.stringify([item.url || room.url, item.ban || room.ban, item.team ?? currentTeam()]);
+      (groups[key] ||= []).push(item);
+    }
+    localStorage.setItem('robot_gallery_sent', JSON.stringify(groups));
+    return groups;
+  }
+  if (connected) { try { submissionHistory(); } catch (_) {} }
+  function sentItems() {
+    try { return submissionHistory()[historyKey(currentTeam())] || []; } catch (_) { return []; }
+  }
+  let stateRequest = 0;
+  sent.ontoggle = async () => {
+    const turn = ++stateRequest;
+    if (!sent.open) return;
+    const saved = sentItems(), states = document.getElementById('galStates');
+    states.textContent = saved.length ? '작품을 확인하는 중이에요' : '아직 보낸 작품이 없어요';
+    if (!saved.length) return;
+    try {
+      const rows = await roomItems('state', saved.map(item => item.id));
+      if (turn !== stateRequest) return;
+      states.replaceChildren();
+      const labels = new Map([['wait','⏳ 선생님이 보는 중'], ['show','✅ 갤러리에 나와요'], ['hidden','🙈 이번엔 안 나와요']]);
+      for (const item of saved) {
+        const row = rows.find(r => r.id === item.id);
+        const line = document.createElement('p');
+        line.textContent = item.name + ' · ' + (labels.get(row?.state) || '아직 확인할 수 없어요');
+        states.append(line);
+      }
+    } catch (err) { if (turn === stateRequest) states.textContent = connectionHelp(err); }
+  };
+
+  window.TeamNo?.onChange(() => { if (sent.open) sent.ontoggle(); });
+  const open = document.createElement('button');
+  open.id = 'galSend';
+  open.type = 'button';
+  open.textContent = '자랑';
+  open.title = '내 동작을 반 갤러리에 올리기';
+  document.getElementById('bTabTour').after(open);
+  const dialog = document.createElement('dialog');
+  dialog.id = 'galDialog';
+  dialog.setAttribute('aria-labelledby', 'galTitle');
+  dialog.innerHTML = `<form>
+    <h2 id="galTitle"></h2><button type="button" id="galCross" aria-label="닫기">✕</button>
+    <label>동작 이름 <span id="galCount">0/12</span><input type="text" name="motion" maxlength="12" autofocus></label>
+    <label>갈래 <select name="cat"><option>걷기</option><option>춤</option><option>인사</option><option>묘기</option><option>기타</option></select></label>
+    <label><input type="checkbox" name="allow"> 다른 학교 친구들에게도 보여도 좋아요</label>
+    <small>이름은 받지 않아요. 별명이 자동으로 붙어요. 같은 컴퓨터에서는 모둠을 바꿔도 1분 뒤에 다시 보낼 수 있어요.</small>
+    <div id="galError" role="alert"></div>
+    <div><button type="submit">보내기</button> <button type="button" id="galClose">닫기</button></div>
+  </form>`;
+  document.body.append(dialog);
+  const form = dialog.querySelector('form');
+  const fields = form.elements;
+  const error = document.getElementById('galError');
+  const send = form.querySelector('[type="submit"]');
+  const count = () => { document.getElementById('galCount').textContent = fields.motion.value.length + '/12'; };
+  fields.motion.oninput = count;
+  document.getElementById('galCross').onclick = document.getElementById('galClose').onclick = () => dialog.close();
+  let team;
+  open.onclick = () => {
+    if (!connected) {
+      toast('선생님이 준 우리 반 링크(또는 QR)로 한 번 열어 주세요');
+      return;
+    }
+    team = Number.parseInt(window.TeamNo?.get(), 10) || 0;
+    document.getElementById('galTitle').textContent = '📤 내 동작 자랑하기 — ' + room.ban + ' 반 · ' + team + '모둠';
+    form.reset();
+    fields.allow.closest('label').hidden = !!room.localOnly;
+    count();
+    error.textContent = '';
+    dialog.showModal();
+    fields.motion.focus();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (send.disabled) return;
+    const raw = document.getElementById('pText').value;
+    const code = raw.replace(/\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*/g, '')
+      .split(/\r?\n/).map(line => line.trimEnd()).filter(line => line.trim()).join('\n').trim();
+    const name = fields.motion.value.trim();
+    if (containsPrivateText(name) || containsPrivateText(raw) || containsPrivateText(code)) {
+      error.textContent = '전화번호, 이메일, 학교·학년반 같은 글은 보낼 수 없어요';
+      return;
+    }
+    if (!/\bWork\s*\(/.test(code)) { error.textContent = '먼저 코드를 써요'; return; }
+    const first = window.lintErrors?.(raw)?.[0];
+    if (first) { error.style.whiteSpace = 'pre-line'; error.textContent = [first.ln + '번째 줄을 먼저 고쳐요', first.msg, first.fix].filter(Boolean).join('\n'); return; }
+    if (!name) { error.textContent = '동작 이름을 써 주세요'; fields.motion.focus(); return; }
+    if (code.length > 6000) { error.textContent = '코드가 너무 길어요'; return; }
+    send.disabled = open.disabled = true;
+    error.textContent = '';
+    try {
+      const payload = {act:'submit',team,name,cat:fields.cat.value,code,allow:fields.allow.checked,cid};
+      const result = room.localOnly ? await callSchool(payload) : await timedFetch(room.url, {
+        method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'},
+        body:JSON.stringify({...payload,ban:room.ban,key:room.key})
+      }, response => response.json());
+      if (result.ok) {
+        if (result.id) {
+          try {
+            const groups = submissionHistory(), key = historyKey(team);
+            groups[key] = [{id:result.id, name, t:Date.now()}, ...(groups[key] || []).filter(item => item.id !== result.id)].slice(0,20);
+            localStorage.setItem('robot_gallery_sent', JSON.stringify(groups));
+            if (sent.open) sent.ontoggle();
+          } catch (_) {}
+        }
+        dialog.close();
+        toast(({wait:'선생님 확인을 기다려요', ban:'우리 반에 공개됐어요', school:'우리 학교에 공개됐어요'})[result.shown] || '작품을 보냈어요');
+      } else if (result.wait || /잠시 뒤/.test(result.msg || '')) {
+        error.textContent = (Math.ceil(Number(result.wait)) || 60) + '초 뒤에 다시 보내 주세요.';
+      } else error.textContent = result.msg || '보내지 못했어요';
+    } catch (err) {
+      error.textContent = connectionHelp(err);
+    } finally {
+      send.disabled = open.disabled = false;
+    }
+  };
+})();
